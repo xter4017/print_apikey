@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>API 키 조회 시스템</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;700&family=Noto+Sans+KR:wght@400;500;700&display=swap" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Noto Sans KR', 'Inter', sans-serif;
+        }
+    </style>
+</head>
+<body class="bg-gray-100 flex items-center justify-center min-h-screen">
+    <div class="w-full max-w-md mx-auto bg-white rounded-xl shadow-lg p-8 space-y-6">
+        
+        <!-- 헤더 -->
+        <div class="text-center">
+            <h1 class="text-3xl font-bold text-gray-800">API 키 조회 시스템</h1>
+            <p class="text-gray-500 mt-2">이름과 전화번호 뒷 4자리를 입력하세요.</p>
+        </div>
+
+        <!-- 입력 폼 -->
+        <form id="lookup-form" class="space-y-4">
+            <div>
+                <label for="name-input" class="text-sm font-medium text-gray-700">이름</label>
+                <input type="text" id="name-input" placeholder="예: 홍길동" class="mt-1 block w-full px-4 py-3 bg-gray-50 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition">
+            </div>
+            <div>
+                <label for="phone-input" class="text-sm font-medium text-gray-700">전화번호 뒷 4자리</label>
+                <input type="text" id="phone-input" placeholder="예: 1234" maxlength="4" class="mt-1 block w-full px-4 py-3 bg-gray-50 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition">
+            </div>
+            <button type="submit" id="submit-btn" class="w-full bg-blue-600 text-white font-bold py-3 px-4 rounded-lg hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 transition-transform transform hover:scale-105">
+                API 키 확인
+            </button>
+        </form>
+
+        <!-- 결과 표시 영역 -->
+        <div id="result-container" class="pt-4 text-center">
+            <!-- 결과가 여기에 표시됩니다. -->
+        </div>
+
+    </div>
+
+    <script>
+        // --- 중요 ---
+        // 1. 구글 시트에서 '파일 > 공유 > 웹에 게시'를 선택합니다.
+        // 2. '쉼표로 구분된 값(.csv)' 형식으로 게시한 후 생성된 URL을 아래에 붙여넣으세요.
+        const GOOGLE_SHEET_CSV_URL = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vTZVccTb3gvaurVwJCWOvXXBd7W5VhWqq0hCsgSSLscMtwoyvZ3JNhCGVYmY6HZqAkBo_7nTeMpLApJ/pub?output=csv';
+
+        // HTML 요소 가져오기
+        const lookupForm = document.getElementById('lookup-form');
+        const nameInput = document.getElementById('name-input');
+        const phoneInput = document.getElementById('phone-input');
+        const submitBtn = document.getElementById('submit-btn');
+        const resultContainer = document.getElementById('result-container');
+
+        // 폼 제출 이벤트 처리
+        lookupForm.addEventListener('submit', async (event) => {
+            event.preventDefault(); // 폼의 기본 제출 동작 방지
+
+            const name = nameInput.value.trim();
+            const phone = phoneInput.value.trim();
+
+            // 입력값 유효성 검사
+            if (!name || !phone) {
+                displayResult('이름과 전화번호를 모두 입력해주세요.', 'error');
+                return;
+            }
+            if (phone.length !== 4 || isNaN(phone)) {
+                displayResult('전화번호는 숫자 4자리여야 합니다.', 'error');
+                return;
+            }
+            if (GOOGLE_SHEET_CSV_URL === '여기에_게시된_구글_시트_CSV_URL을_넣어주세요') {
+                displayResult('코드에 구글 시트 URL을 먼저 입력해야 합니다.', 'error');
+                return;
+            }
+
+            // 로딩 상태 표시
+            setLoading(true);
+
+            try {
+                // 구글 시트 CSV 데이터 가져오기
+                const response = await fetch(GOOGLE_SHEET_CSV_URL);
+                if (!response.ok) {
+                    throw new Error('구글 시트 데이터를 불러오는 데 실패했습니다.');
+                }
+                const csvText = await response.text();
+                
+                // CSV 데이터에서 API 키 찾기
+                const apiKey = findApiKey(csvText, name, phone);
+
+                if (apiKey) {
+                    displayResult(`<strong>당신의 API 키:</strong><br><div class="mt-2 p-3 bg-gray-100 rounded-lg font-mono text-sm break-all cursor-pointer" onclick="copyToClipboard(this)">${apiKey}</div><div class="text-xs text-gray-500 mt-1">클릭하여 복사</div>`, 'success');
+                } else {
+                    displayResult('일치하는 정보를 찾을 수 없습니다. 입력 정보를 확인해주세요.', 'error');
+                }
+
+            } catch (error) {
+                console.error('Error:', error);
+                displayResult('오류가 발생했습니다. 잠시 후 다시 시도해주세요.', 'error');
+            } finally {
+                // 로딩 상태 해제
+                setLoading(false);
+            }
+        });
+
+        /**
+         * CSV 텍스트에서 이름과 전화번호가 일치하는 사용자의 API 키를 찾습니다.
+         * @param {string} csvText - 구글 시트의 CSV 데이터
+         * @param {string} name - 찾을 이름
+         * @param {string} phone - 찾을 전화번호 뒷 4자리
+         * @returns {string|null} - 찾은 API 키 또는 null
+         */
+        function findApiKey(csvText, name, phone) {
+            const rows = csvText.split('\n').map(row => row.trim());
+            // 첫 번째 행(헤더)은 건너뛰고 검색
+            for (let i = 1; i < rows.length; i++) {
+                const columns = rows[i].split(',');
+                // CSV 데이터 형식: (A열), B열:이름, C열:전화번호, D열:API키
+                const sheetName = columns[1] ? columns[1].trim() : '';
+                const sheetPhone = columns[2] ? columns[2].trim() : '';
+                const sheetApiKey = columns[3] ? columns[3].trim() : '';
+
+                if (sheetName === name && sheetPhone === phone) {
+                    return sheetApiKey;
+                }
+            }
+            return null; // 일치하는 정보가 없을 경우
+        }
+
+        /**
+         * 결과를 화면에 표시합니다.
+         * @param {string} message - 표시할 메시지 (HTML 포함 가능)
+         * @param {'success'|'error'} type - 메시지 종류
+         */
+        function displayResult(message, type) {
+            resultContainer.innerHTML = ''; // 이전 결과 초기화
+            const messageDiv = document.createElement('div');
+            const baseClasses = 'p-4 rounded-lg text-sm';
+            if (type === 'success') {
+                messageDiv.className = `${baseClasses} bg-green-100 text-green-800`;
+            } else {
+                messageDiv.className = `${baseClasses} bg-red-100 text-red-800`;
+            }
+            messageDiv.innerHTML = message;
+            resultContainer.appendChild(messageDiv);
+        }
+        
+        /**
+         * 로딩 상태를 설정/해제합니다.
+         * @param {boolean} isLoading - 로딩 상태 여부
+         */
+        function setLoading(isLoading) {
+            submitBtn.disabled = isLoading;
+            if (isLoading) {
+                submitBtn.innerHTML = `
+                    <svg class="animate-spin h-5 w-5 mx-auto" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+                        <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                        <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+                    </svg>
+                `;
+                resultContainer.innerHTML = '';
+            } else {
+                submitBtn.innerHTML = 'API 키 확인';
+            }
+        }
+
+        /**
+         * 텍스트를 클립보드에 복사합니다.
+         * @param {HTMLElement} element - 복사할 텍스트를 담고 있는 요소
+         */
+        function copyToClipboard(element) {
+            const textToCopy = element.innerText;
+            const textArea = document.createElement('textarea');
+            textArea.value = textToCopy;
+            document.body.appendChild(textArea);
+            textArea.select();
+            try {
+                document.execCommand('copy');
+                displayResult(`<strong>${textToCopy}</strong><br>키가 클립보드에 복사되었습니다.`, 'success');
+            } catch (err) {
+                console.error('클립보드 복사 실패:', err);
+                displayResult('클립보드 복사에 실패했습니다.', 'error');
+            }
+            document.body.removeChild(textArea);
+        }
+
+    </script>
+</body>
+</html>
